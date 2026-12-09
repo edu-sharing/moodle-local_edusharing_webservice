@@ -75,6 +75,8 @@ class RestoreTask extends asynchronous_restore_task {
             // Keep the backup id in the custom data, as core's asynchronous restore task has it.
             $this->set_custom_data(['backupid' => $controller->get_restoreid()]);
             $this->execute_restore($controller->get_restoreid());
+            // Single-activity backups fire no course_restored event, so their embedded objects are converted here.
+            $this->renderMoodleService->convertActivityObjects();
             $this->renderMoodleService->finalizeCourse(
                 courseId: $controller->get_courseid(),
                 nodeId: $restore->nodeid,
@@ -108,6 +110,9 @@ class RestoreTask extends asynchronous_restore_task {
                 mtrace('Failed to update restore status due to DB error: ' . $e->getMessage());
             }
             $this->renderMoodleService->rollback();
+        } finally {
+            // Also covers errors the catch above does not take: the window must not stay open in a cron worker.
+            $this->renderMoodleService->endUsageFreeRestore();
         }
     }
 

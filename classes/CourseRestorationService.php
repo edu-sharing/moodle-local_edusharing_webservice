@@ -28,6 +28,9 @@ use DOMDocument;
 use dml_exception;
 use Exception;
 use local_edusharing_webservice\task\RestoreTask;
+use mod_edusharing\EduSharingService;
+use mod_edusharing\local\usage_free_restore;
+use mod_edusharing\RestoreHelper;
 use PharData;
 use progressive_parser;
 use progressive_parser_exception;
@@ -51,6 +54,7 @@ class CourseRestorationService extends RenderMoodleService {
     private ?int $adminId = null;
     private string $testPrefix = 'test_';
     private ?int $courseId = null;
+    private bool $isActivity = false;
 
     public function __construct() {
         parent::__construct();
@@ -214,7 +218,12 @@ class CourseRestorationService extends RenderMoodleService {
             throw new Exception('Backup type'. $details->type . 'not supported');
         }
         $isActivity = $details->type === backup::TYPE_1ACTIVITY;
+        $this->isActivity = $isActivity;
         $this->courseId  = restore_dbops::create_new_course(fullname: '', shortname: '', categoryid: $category);
+        // The restored objects get no usage in the repository, see mod_edusharing\local\usage_free_restore.
+        // Must be set before the controller is constructed: the settings of the restore are defined there.
+        // Ended by RestoreTask (and by rollback()) once the restore is done.
+        usage_free_restore::begin($this->courseId);
         $target = $isActivity ? backup::TARGET_EXISTING_ADDING : backup::TARGET_NEW_COURSE;
 
         // Force all user-data settings off directly in moodle_backup.xml *before* the
@@ -651,11 +660,39 @@ class CourseRestorationService extends RenderMoodleService {
         );
     }
 
+    /**
+     * Function convertActivityObjects
+     *
+     * course_restored is not fired for a single-activity backup, so the objects embedded in its texts
+     * are converted here, without usages like the rest of the restore. The course is always a new one.
+     * To be called after the restore ran, while the usage-free window of the course is still open.
+     *
+     * @throws Exception
+     */
+    public function convertActivityObjects(): void {
+        if (!$this->isActivity || $this->courseId === null) {
+            return;
+        }
+        (new RestoreHelper(new EduSharingService()))->convert_inline_options($this->courseId, null, usagefree: true);
+    }
+
+    /**
+     * Function endUsageFreeRestore
+     *
+     * Closes the usage-free window opened by prepareRestore.
+     */
+    public function endUsageFreeRestore(): void {
+        if ($this->courseId !== null) {
+            usage_free_restore::end($this->courseId);
+        }
+    }
+
     public function cleanup(): void {
         remove_dir($this->getFilePath());
     }
 
     public function rollback(): void {
+        $this->endUsageFreeRestore();
         $this->cleanup();
         $this->dropRestoreTempTables();
         if ($this->courseId !== null) {

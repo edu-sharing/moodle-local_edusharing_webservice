@@ -126,35 +126,41 @@ class local_edusharing_webservice_external extends external_api {
         $categoryid = $categoryId;
         $userdoingrestore = 2; // e.g. 2 == admin
         $courseid = restore_dbops::create_new_course('', '', $categoryid);
+        // The restored objects get no usage in the repository, see mod_edusharing\local\usage_free_restore.
+        // Must be set before the controller is constructed: the settings of the restore are defined there.
+        \mod_edusharing\local\usage_free_restore::begin((int)$courseid);
+        try {
+            // Import course content only — no user data. The user-data root settings
+            // (users, userscompletion, ...) and every per-activity *_userinfo setting
+            // are forced off directly in the backup's moodle_backup.xml *before* the
+            // controller is constructed. This is required because the restore plan and
+            // its steps (e.g. restore_userscompletion_structure_step) are built from
+            // those values inside the controller constructor; toggling the settings on
+            // the plan afterwards is too late to un-build a step. Without this, the
+            // completion-view records of users that are not restored all map to userid 0
+            // and collide on mdl_course_modules_viewed (duplicate key
+            // (userid=0, coursemoduleid=...)), aborting the whole transaction.
+            self::disableBackupUserData($folder);
 
-        // Import course content only — no user data. The user-data root settings
-        // (users, userscompletion, ...) and every per-activity *_userinfo setting
-        // are forced off directly in the backup's moodle_backup.xml *before* the
-        // controller is constructed. This is required because the restore plan and
-        // its steps (e.g. restore_userscompletion_structure_step) are built from
-        // those values inside the controller constructor; toggling the settings on
-        // the plan afterwards is too late to un-build a step. Without this, the
-        // completion-view records of users that are not restored all map to userid 0
-        // and collide on mdl_course_modules_viewed (duplicate key
-        // (userid=0, coursemoduleid=...)), aborting the whole transaction.
-        self::disableBackupUserData($folder);
-
-        // Restore backup into course.
-        $controller = new restore_controller($folder, $courseid,
-            backup::INTERACTIVE_NO, backup::MODE_GENERAL, $userdoingrestore,
-            backup::TARGET_NEW_COURSE);
-        // A failed precheck leaves the controller in STATUS_NEED_PRECHECK, so
-        // execute_plan() would only report the opaque
-        // restore_not_executable_awaiting_required. Surface the real reason instead.
-        if (!$controller->execute_precheck()) {
-            $results = $controller->get_precheck_results();
-            if (!empty($results['errors'])) {
-                $controller->destroy();
-                throw new RuntimeException('Restore precheck failed: ' . json_encode($results));
+            // Restore backup into course.
+            $controller = new restore_controller($folder, $courseid,
+                backup::INTERACTIVE_NO, backup::MODE_GENERAL, $userdoingrestore,
+                backup::TARGET_NEW_COURSE);
+            // A failed precheck leaves the controller in STATUS_NEED_PRECHECK, so
+            // execute_plan() would only report the opaque
+            // restore_not_executable_awaiting_required. Surface the real reason instead.
+            if (!$controller->execute_precheck()) {
+                $results = $controller->get_precheck_results();
+                if (!empty($results['errors'])) {
+                    $controller->destroy();
+                    throw new RuntimeException('Restore precheck failed: ' . json_encode($results));
+                }
+                error_log('Restore precheck warnings: ' . json_encode($results['warnings'] ?? []));
             }
-            error_log('Restore precheck warnings: ' . json_encode($results['warnings'] ?? []));
+            $controller->execute_plan();
+        } finally {
+            \mod_edusharing\local\usage_free_restore::end((int)$courseid);
         }
-        $controller->execute_plan();
 
         // Commit.
         $transaction->allow_commit();

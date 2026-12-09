@@ -24,7 +24,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 $plugin->component = 'local_edusharing_webservice';
-$plugin->dependencies = ['mod_edusharing'  => 2026070900];
-$plugin->version  = 2026112500;
+$plugin->dependencies = ['mod_edusharing'  => 2026120900];
+$plugin->version  = 2026120900;
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = '11.0.9';
+$plugin->release = '11.0.10';

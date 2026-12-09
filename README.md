@@ -78,6 +78,28 @@ For a complete example please refer to the [compose file](docker-compose.yml).
 
 Don't forget to set up the credentials (webservice username and password) in your rendering service.
 
+## Usage-free objects
+
+Objects of a restored course (edu-sharing activities and objects embedded in texts, for course backups and
+single-activity backups alike) get **no usage** in the repository. They look and render like any other object, but
+Moodle renders them with the ticket of the current user, so the repository checks that user's own permissions on the
+node instead of a usage. This needs mod_edusharing 2026120900 or later, which marks such objects (`edusharing.nousage`),
+and an API client with `getNodeRenderingByTicket` and `getPreviewByTicket`. No new repository endpoint is needed:
+the ticket comes from the existing `appauth` endpoint. Restoring a backup in any other way (e.g. through the Moodle
+UI) creates usages as before. The marker is not part of a backup, so a usage-free course that is backed up and
+restored normally gets its usages back.
+
+Known repository-side behaviour (no code change needed, but good to know):
+
+- **Configuration:** the ticket is requested for the user's auth key. In the Render Moodle `EDU_AUTH_KEY` must be
+  `username` with no `auth_suffix`, so that it maps to the repository user. `appauth` requires the app to have
+  `trustedclient=true`, and the Moodle host to be among the app's trusted hosts.
+- **Admin accounts:** admins are mapped to `<user>@<appId>`.
+- **Read vs. ReadAll:** Rendering Service 1 shows the full content only with `ReadAll`. With a usage this was always
+  granted; now users with only `Read` get the preview or the metadata view.
+- **LTI tool nodes** will most likely not launch: the launch JWT is only added for single-use (usage) nodes.
+- **Tracking** is attributed to the real user instead of the proxy user.
+
 ## Course versioning
 
 Since release 11.0.9, Rendering Service 2 sends the content hash of the node version along with the node id
